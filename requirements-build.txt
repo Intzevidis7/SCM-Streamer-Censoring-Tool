@@ -5,3 +5,8 @@ vosk
 torch
 transformers
 pyinstaller
+ultralytics
+nudenet
+opencv-python
+mss
+obsws-python

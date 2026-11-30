@@ -31,15 +31,16 @@ The models are downloaded by the application’s model setup tool from the
 official Alpha Cephei website. Users are responsible for complying with the
 license terms applicable to the models they download and use.
 
-## Vision & Audio / OBS Components
+## Vision, Screen Capture, Audio & OBS Components
 
 Streamer Censoring Multitool (SCM) integrates third-party libraries and model
-runtimes depending on enabled audio and vision features:
+runtimes depending on enabled audio, webcam, screen, and OBS features:
 
 - `python-sounddevice` ([spatialaudio/python-sounddevice](https://github.com/spatialaudio/python-sounddevice), MIT License — see [`licenses/PYTHON-SOUNDDEVICE-LICENSE.txt`](licenses/PYTHON-SOUNDDEVICE-LICENSE.txt))
 - `pyaudiowpatch` for Windows WASAPI loopback audio capture
 - `obsws-python` for OBS Studio WebSocket integration
-- `ultralytics` (`YOLOE`) and `nudenet` for local vision/exposure guards
+- `mss` and `opencv-python` for local desktop screen capture and frame handling
+- `ultralytics` (`YOLOE`) and `nudenet` for local vision, screen, and exposure guards
 - Python and Tkinter under the Python Software Foundation license terms included with the Python distribution
 
 Each third-party package and model weight remains subject to its own license
@@ -52,7 +53,8 @@ dependency file. Each dependency remains subject to its own license.
 
 ## Privacy
 
-Streamer Censoring Multitool (SCM) processes audio and webcam frames locally
-for speech recognition, audio monitoring, and content guarding. This
-repository does not collect, upload, or distribute user audio, microphone
-recordings, stream recordings, recognition transcripts, or webcam frames.
+Streamer Censoring Multitool (SCM) processes audio, webcam frames, and
+desktop screen frames locally for speech recognition, audio monitoring, and
+content guarding. This repository does not collect, upload, or distribute user
+audio, microphone recordings, stream recordings, recognition transcripts,
+webcam frames, or screen captures.

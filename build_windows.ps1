@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
-$required = 'app.py','censor_engine.py','keyword_audio_detector.py','models_setup.py','bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','requirements-build.txt','README.md','installer.iss','app.ico'
+$required = 'app.py','censor_engine.py','keyword_audio_detector.py','models_setup.py','vision_detector.py','screen_detector.py','risk_manager.py','bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','requirements-build.txt','README.md','installer.iss','app.ico'
 foreach ($name in $required) { if (-not (Test-Path -LiteralPath $name)) { throw "Missing $name beside build_windows.ps1" } }
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) {
@@ -9,7 +9,7 @@ if (-not (Test-Path -LiteralPath $python)) {
     else { throw 'Python not found. Install Python for Windows first.' }
     if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
 }
-& $python -m pip install -r requirements-build.txt
+& $python -m pip install --no-cache-dir -r requirements-build.txt
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
 $voskDir = & $python -c "import importlib.util, pathlib; spec=importlib.util.find_spec('vosk'); print(pathlib.Path(spec.origin).parent if spec and spec.origin else '')"
 if ($LASTEXITCODE -ne 0 -or -not $voskDir -or -not (Test-Path -LiteralPath $voskDir)) { throw 'Cannot find Vosk in the build virtual environment.' }
@@ -18,25 +18,34 @@ if (-not (Test-Path -LiteralPath $voskDll)) { throw "Missing Vosk DLL: $voskDll"
 Write-Host "Bundling Vosk DLL: $voskDll"
 
 if ((Test-Path -LiteralPath 'yoloe-11l-seg.pt') -and (-not (Test-Path -LiteralPath 'yoloe_text_pe.pt'))) {
-    Write-Host 'Precomputing YOLOE text embeddings (yoloe_text_pe.pt)...'
+    Write-Host 'Precomputing YOLOE webcam text embeddings (yoloe_text_pe.pt)...'
     & $python -c "import torch; from vision_detector import VisionDetector; from ultralytics import YOLO; m = YOLO('yoloe-11l-seg.pt'); pe = m.get_text_pe(VisionDetector.ALL_PROMPTS); torch.save({'prompts': VisionDetector.ALL_PROMPTS, 'pe': pe}, 'yoloe_text_pe.pt')"
 }
 
+if ((Test-Path -LiteralPath 'yoloe-11l-seg.pt') -and (-not (Test-Path -LiteralPath 'yoloe_screen_pe.pt'))) {
+    Write-Host 'Precomputing YOLOE screen text embeddings (yoloe_screen_pe.pt)...'
+    & $python -c "import torch; from screen_detector import ScreenDetector; from ultralytics import YOLO; m = YOLO('yoloe-11l-seg.pt'); pe = m.get_text_pe(ScreenDetector.ALL_SCREEN_PROMPTS); torch.save({'prompts': ScreenDetector.ALL_SCREEN_PROMPTS, 'pe': pe}, 'yoloe_screen_pe.pt')"
+}
+
 $addDataArgs = @()
-foreach ($dataFile in 'bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','music_whitelist.txt','app.ico','yoloe_text_pe.pt') {
+foreach ($dataFile in 'bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','music_whitelist.txt','app.ico','yoloe_text_pe.pt','yoloe_screen_pe.pt') {
     if (Test-Path -LiteralPath $dataFile) {
         $addDataArgs += @('--add-data', "${dataFile};.")
     }
 }
 
-& $python -m PyInstaller --clean --noconfirm --onedir --windowed --name SCM --icon "$PSScriptRoot\app.ico" --add-binary "${voskDll}:vosk" @addDataArgs --hidden-import keyword_audio_detector --collect-all torch --collect-all torchvision --collect-all transformers --collect-all nudenet --collect-all clip app.py
+& $python -m PyInstaller --clean --noconfirm --onedir --windowed --name SCM --icon "$PSScriptRoot\app.ico" --add-binary "${voskDll}:vosk" @addDataArgs --hidden-import keyword_audio_detector --hidden-import screen_detector --hidden-import risk_manager --hidden-import vision_detector --hidden-import censor_engine --hidden-import obsws_python --hidden-import mss --hidden-import cv2 --collect-all torch --collect-all torchvision --collect-all transformers --collect-all ultralytics --collect-all nudenet --collect-all clip app.py
 if ($LASTEXITCODE -ne 0) { throw 'GUI build failed.' }
 $bundledDll = Join-Path $PSScriptRoot 'dist\SCM\_internal\vosk\libvosk.dll'
 if (-not (Test-Path -LiteralPath $bundledDll)) { throw "Bundled DLL not found: $bundledDll" }
-& $python -m PyInstaller --clean --noconfirm --onefile --console --name SCM-Models --icon "$PSScriptRoot\app.ico" models_setup.py
+
+Remove-Item -LiteralPath 'dist\SCM-Models.exe' -Force -ErrorAction SilentlyContinue
+& $python -m PyInstaller --clean --noconfirm --onedir --console --name SCM-Models --icon "$PSScriptRoot\app.ico" models_setup.py
 if ($LASTEXITCODE -ne 0) { throw 'Model downloader build failed.' }
-Copy-Item -LiteralPath 'dist\SCM-Models.exe' -Destination 'dist\SCM\SCM-Models.exe' -Force
-foreach ($dataFile in 'bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','music_whitelist.txt','app.ico','yoloe_text_pe.pt') {
+Copy-Item -LiteralPath 'dist\SCM-Models\SCM-Models.exe' -Destination 'dist\SCM\SCM-Models.exe' -Force
+Copy-Item -LiteralPath 'dist\SCM-Models\_internal\*' -Destination 'dist\SCM\_internal' -Recurse -Force
+
+foreach ($dataFile in 'bad_words.txt','bad_words_el.txt','bad_words_en.txt','bad_words_greeklish.txt','music_whitelist.txt','app.ico','yoloe_text_pe.pt','yoloe_screen_pe.pt') {
     if (Test-Path -LiteralPath $dataFile) {
         Copy-Item -LiteralPath $dataFile -Destination (Join-Path 'dist\SCM' $dataFile) -Force
     }

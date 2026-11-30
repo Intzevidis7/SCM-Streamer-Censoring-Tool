@@ -33,6 +33,9 @@ Thumbs.db
 
 # Large weights, vision snapshots, and session logs
 *.pt
+*.pt
+!yoloe_screen_pe.pt
+!yoloe_text_pe.pt
 *.ts
 weights/
 raw_frames/

@@ -7,9 +7,9 @@ A local, experimental Windows and OBS streaming safety utility created by
 
 **Streamer Censoring Multitool (SCM)** combines offline **Vosk** speech
 recognition, an optional **AI audio keyword model**, **desktop/music audio
-monitoring**, and **OBS webcam blur/restore guards** (`YOLOE` substance/smoke
-detection and `NudeNet` exposure detection) to help protect live streams from
-accidental profanity, substance/smoke visuals, and exposure violations.
+monitoring**, **webcam vision guards**, and the **v1.1 Screen / Game Guard**
+(`YOLOE` + `NudeNet` + `mss` + OBS WebSocket) to help protect live streams from
+accidental profanity, weapons, drugs/substances, and explicit exposure.
 
 When you enable **Enable AI audio keyword model** for the first time, the app
 automatically downloads the required XLS-R encoder into:
@@ -17,8 +17,8 @@ automatically downloads the required XLS-R encoder into:
     models/keyword_v4/pretrained/
 
 The app runs locally on your PC and does not require a cloud transcription
-account. Microphone audio, desktop audio, and webcam frames are processed
-locally, and detections/transcripts appear in the app log.
+account. Microphone audio, desktop audio, webcam frames, and desktop screen
+frames are processed locally, and detections/transcripts appear in the app log.
 
 > Important: This is not a guaranteed content-safety or ban-prevention filter.
 > It can miss detections, trigger false beeps or blurs, or react late. Always
@@ -27,7 +27,7 @@ locally, and detections/transcripts appear in the app log.
 ## How the Modules Work Together
 
 SCM can run **Vosk**, the **AI audio keyword model**, **desktop/music
-monitoring**, and **OBS vision guards** together:
+monitoring**, **webcam vision guards**, and **Screen / Game Guard** together:
 
 | System | What it does | When it triggers |
 | --- | --- | --- |
@@ -35,7 +35,8 @@ monitoring**, and **OBS vision guards** together:
 | AI audio keyword model | Analyzes 2-second, 16 kHz mono audio windows directly from sound | When a target reaches the configured confidence threshold (default `0.65`) |
 | Censor engine | Delays microphone audio and inserts a beep | When either Vosk or the AI audio model detects a target |
 | Desktop / music monitor | Monitors desktop loopback audio alongside active stream guards | When desktop/music monitoring is enabled in settings |
-| Vision guard (`YOLOE` + `NudeNet`) | Monitors an OBS camera source (or local webcam) for restricted items/smoke and explicit exposure | When a restricted object/smoke or exposure class persists past its threshold, blurring/hiding the source in OBS |
+| Webcam vision guard (`YOLOE` + `NudeNet`) | Monitors an OBS camera source (or local webcam) for restricted items/smoke and exposure | When a restricted item or exposure class persists past its threshold, blurring/hiding the camera source in OBS |
+| Screen / Game Guard (`YOLOE` + `NudeNet` + `mss`) | Captures desktop monitor frames (`mss`) and detects guns/weapons, drugs/substances, and NSFW exposure | When a category persists past its configured duration (`Alert after (s)`), enabling the `Blur` filter on the target OBS source (such as `Display Capture`) and restoring it after clean frames |
 
 If both Vosk and the AI audio model detect the same speech, overlapping audio
 is beeped only once.
@@ -44,7 +45,7 @@ is beeped only once.
 
 ### What Users Need
 
-- Windows PC with [OBS Studio](https://obsproject.com/download) (with OBS WebSocket enabled if using OBS camera blur/restore)
+- Windows PC with [OBS Studio](https://obsproject.com/download) (with OBS WebSocket v5 enabled if using OBS blur/restore actions)
 - [VB-CABLE](https://vb-audio.com/Cable/), installed separately, if routing processed microphone audio into OBS
 - SCM release installer or source/build setup, plus internet access for first-time model downloads and several GB of free disk space
 
@@ -99,9 +100,9 @@ and suppressing repeated detections of the same label for 0.7 seconds.
 ## Installation & Setup
 
 1. Install [VB-CABLE](https://vb-audio.com/Cable/) (a reboot may be required) and [OBS Studio](https://obsproject.com/download).
-2. Install or extract **SCM** and download/place the required Vosk models (`vosk-model-el-gr-0.7` and/or `vosk-model-small-en-us-0.15`) and vision weights (`yoloe-11l-seg.pt`).
+2. Install or extract **SCM** and download/place the required Vosk models (`vosk-model-el-gr-0.7` and/or `vosk-model-small-en-us-0.15`) and vision weights (`yoloe-11l-seg.pt`, plus cached prompt embeddings `yoloe_text_pe.pt` / `yoloe_screen_pe.pt` when available).
 3. Open **SCM**, select your microphone by full device name, and choose **CABLE Input (VB-Audio Virtual Cable)** as your processed audio output.
-4. If using OBS webcam blur/restore, configure OBS WebSocket connection details in SCM and verify your target OBS camera source name.
+4. If using OBS blur/restore for webcam or Screen / Game Guard, enable OBS WebSocket in OBS (**Tools → WebSocket Server Settings**), configure host/port/password in SCM, and verify your target OBS source name (such as `Display Capture`).
 
 ## Configure OBS
 
@@ -110,7 +111,7 @@ automatically delay webcam video, game video, or game audio to match mic delay.
 
 1. Add an **Audio Input Capture** source in OBS set to **CABLE Output (VB-Audio Virtual Cable)**.
 2. Mute or remove every raw microphone route (OBS `Settings → Audio → Mic/Aux`, webcam mics, duplicate scene mic sources, or mixer/Sonar routes) so uncensored audio cannot leak into the stream.
-3. Keep your webcam/camera source filter or visibility setup ready for OBS blur/hide actions triggered by the vision guard.
+3. Keep your webcam or screen/display capture source ready for OBS blur/hide actions triggered by the vision guard or Screen / Game Guard (SCM auto-creates a `Blur` filter if missing).
 
 **Routing summary:** SCM sends processed mic audio to `CABLE Input`; OBS
 receives it from `CABLE Output`.
@@ -119,7 +120,7 @@ receives it from `CABLE Output`.
 
 1. Start SCM and begin monitoring/censoring; wait until status shows active/running.
 2. In OBS, click **Start Recording** (not **Start Streaming**).
-3. Test normal speech, target list words, optional AI audio triggers, and camera test frames.
+3. Test normal speech, target list words, optional AI audio triggers, webcam test frames, and screen/game visuals (weapons, drugs/substances, and exposure).
 4. Wait longer than your configured delay after speaking before stopping the recording, then inspect the recording and activity log for missed detections, false positives, lag, or raw mic leaks.
 
 ## Controls and Logs
@@ -131,11 +132,12 @@ receives it from `CABLE Output`.
 | Word lists | Opens the language-specific lists (`bad_words_el.txt`, `bad_words_en.txt`, `bad_words_greeklish.txt`). |
 | Mute unanalyzed audio | Experimental option that may create gaps and is not a fail-safe. |
 | AI audio keyword model | Optional helper detector analyzing audio windows alongside Vosk. |
+| Screen / Game Guard | Monitors desktop screen (`mss`) for guns/weapons, drugs/substances, and exposure, toggling OBS source blur and restoring once clear. |
 | Vision guard & desktop/music monitor | Monitors webcam/OBS source and desktop audio for visual/stream risks. |
 | `PARTIAL HEARD` / `HEARD` | Interim and final Vosk speech recognition lines in the log. |
 | `BEEP` / `TOO LATE` | Matched censor beep vs. a detection arriving after audio already played. |
 | `STATUS: lag ...` | Recognizer backlog indicator; persistent growth means the PC is falling behind. |
-| `VISION` / `ALERT` | Webcam/OBS guard status, candidate detections, and blur/restore events. |
+| `SCREEN` / `VISION` / `ALERT` | Screen/webcam/OBS guard status, candidate detections, and blur/restore events. |
 
 ## Troubleshooting
 
@@ -145,13 +147,14 @@ receives it from `CABLE Output`.
 - **Uncensored word leaks through:** Check for an unmuted raw microphone path in OBS or check the log for `TOO LATE`, `PARTIAL`, or recognizer backlog.
 - **A/V sync mismatch:** SCM only delays the microphone; adjust source sync/delays separately if needed.
 - **False vision triggers or missed detections:** Tune thresholds/persistence in code or test with clean lighting and a local OBS recording before going live.
+- **OBS blur toggles off while content is still visible:** Screen / Game Guard samples the unblurred desktop monitor (`mss`) rather than reading back the already-blurred OBS source, keeping the OBS source filter active until the screen is clear.
 
 ## Building From Source / Windows Packaging
 
 For maintainers and authorized contributors building on Windows:
 
 1. Set up a Windows Python virtual environment (`.venv`) and install dependencies from `requirements-build.txt`.
-2. Ensure `models/`, `yoloe-11l-seg.pt`, word lists, `assets/scm_logo.svg`, and `app.ico` are in place as expected by your build script (`build_windows.ps1` / `BUILD_WINDOWS.cmd` / PyInstaller / Inno Setup).
+2. Ensure `models/`, `yoloe-11l-seg.pt`, cached prompt embeddings (`yoloe_text_pe.pt`, `yoloe_screen_pe.pt`), word lists, `assets/scm_logo.svg`, and `app.ico` are in place as expected by `build_windows.ps1` / PyInstaller / Inno Setup.
 3. Test the built app or installer thoroughly with a local OBS recording before publishing a GitHub Release.
 
 Do not commit large model weights, raw webcam frames (`raw_frames/`), build
@@ -160,6 +163,6 @@ the repository.
 
 ## Privacy, Credits, and License
 
-- All speech, audio, and webcam processing runs locally on your machine; this project does not intentionally upload audio, recordings, transcripts, or webcam frames.
+- All speech, audio, webcam, and screen processing runs locally on your machine; this project does not intentionally upload audio, recordings, transcripts, webcam frames, or screen captures.
 - Created by [Intzevidis7](https://github.com/Intzevidis7).
 - See [`LICENSE.md`](LICENSE.md) for custom usage terms and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) / `licenses/` for third-party licenses.

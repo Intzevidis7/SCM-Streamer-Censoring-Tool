@@ -38,6 +38,13 @@ class RiskManager:
         'game_capture',
     }
 
+    SCREEN_INPUT_KINDS = {
+        'game_capture',
+        'window_capture',
+        'monitor_capture',
+        'display_capture',
+    }
+
     AUDIO_OUTPUT_KINDS = {
         'wasapi_output_capture',
         'wasapi_process_output_capture',
@@ -71,6 +78,7 @@ class RiskManager:
         self.swear_timestamps = deque()
         self.cooldowns = {}
         self.cam_censored = False
+        self.censored_sources = {}
 
         session_id = datetime.now().strftime('%Y%m%d_%H%M%S')
         self.csv_path = self.log_dir / f'session_{session_id}.csv'
@@ -138,34 +146,66 @@ class RiskManager:
             else:
                 self.music_source = ''
 
+    def list_obs_source_names(self):
+        if not self.obs_client:
+            return []
+        with self.obs_lock:
+            try:
+                inputs = self.obs_client.get_input_list().inputs or []
+                return [item.get('inputName', '') for item in inputs if item.get('inputName')]
+            except Exception:
+                return []
+
+    def find_screen_source(self):
+        if not self.obs_client:
+            return ''
+        with self.obs_lock:
+            try:
+                inputs = self.obs_client.get_input_list().inputs or []
+            except Exception:
+                return ''
+        for item in inputs:
+            name = item.get('inputName', '')
+            kind = item.get('inputKind', '')
+            if kind in self.SCREEN_INPUT_KINDS or any(k in name.lower() for k in ('game', 'display', 'screen', 'monitor')):
+                return name
+        return ''
+
     def _ensure_obs_censor_ready(self):
         """Auto-creates a built-in Color Correction blackout/blur filter if missing so no plugin is required."""
-        if not self.obs_client or not self.cam_source:
+        if self.cam_source:
+            self.ensure_source_censor_ready(self.cam_source)
+
+    def ensure_source_censor_ready(self, source_name):
+        if not self.obs_client or not source_name:
             return
         with self.obs_lock:
             try:
-                filters = self.obs_client.get_source_filter_list(self.cam_source).filters
+                filters = self.obs_client.get_source_filter_list(source_name).filters
                 names = [f['filterName'] for f in filters]
                 if self.blur_filter not in names:
                     self.obs_client.create_source_filter(
-                        source_name=self.cam_source,
+                        source_name=source_name,
                         filter_name=self.blur_filter,
                         filter_kind='color_filter_v2',
                         filter_settings={'opacity': 0.05, 'contrast': -2.0, 'brightness': -0.8},
                     )
-                    self.obs_client.set_source_filter_enabled(self.cam_source, self.blur_filter, False)
-                    self.emit(f'OBS: Auto-created "{self.blur_filter}" filter on "{self.cam_source}"')
+                    self.obs_client.set_source_filter_enabled(source_name, self.blur_filter, False)
+                    self.emit(f'OBS: Auto-created "{self.blur_filter}" filter on "{source_name}"')
             except Exception as exc:
-                self.emit(f'OBS: Filter check skipped ({exc})')
+                self.emit(f'OBS: Filter check skipped on "{source_name}" ({exc})')
 
     def get_obs_frame_base64(self):
         """Grabs a live 640x360 frame directly from OBS so small objects like vapes are sharp enough to detect."""
-        if not self.obs_client or not self.cam_source:
+        return self.get_source_frame_base64(self.cam_source)
+
+    def get_source_frame_base64(self, source_name):
+        if not self.obs_client or not source_name:
             return None
         with self.obs_lock:
             try:
                 resp = self.obs_client.get_source_screenshot(
-                    name=self.cam_source,
+                    name=source_name,
                     img_format='jpg',
                     width=640,
                     height=360,
@@ -175,16 +215,36 @@ class RiskManager:
             except Exception:
                 return None
 
-    def set_camera_censor(self, enabled: bool):
-        if not self.obs_client or not self.cam_source or self.cam_censored == enabled:
+    def is_source_censored(self, source_name):
+        with self.lock:
+            return bool(self.censored_sources.get(source_name, False))
+
+    def set_source_censor(self, source_name, enabled: bool):
+        if not self.obs_client or not source_name:
             return
+        with self.lock:
+            already = self.censored_sources.get(source_name, False)
+            if already == enabled and not enabled:
+                return
+            if already and enabled:
+                # Re-assert filter enabled in OBS without spamming logs
+                pass
         with self.obs_lock:
             try:
-                self.obs_client.set_source_filter_enabled(self.cam_source, self.blur_filter, enabled)
-                self.cam_censored = enabled
-                self.emit(f'OBS: {"Blurred/hid" if enabled else "Restored"} "{self.cam_source}"')
+                self.obs_client.set_source_filter_enabled(source_name, self.blur_filter, enabled)
+                changed = False
+                with self.lock:
+                    changed = (self.censored_sources.get(source_name, False) != enabled)
+                    self.censored_sources[source_name] = enabled
+                    if source_name == self.cam_source:
+                        self.cam_censored = enabled
+                if changed:
+                    self.emit(f'OBS: {"Blurred/hid" if enabled else "Restored"} "{source_name}"')
             except Exception as exc:
-                self.emit(f'OBS: Camera censor failed ({exc})')
+                self.emit(f'OBS: Censor failed on "{source_name}" ({exc})')
+
+    def set_camera_censor(self, enabled: bool):
+        self.set_source_censor(self.cam_source, enabled)
 
     def _stream_timestamp(self):
         elapsed = int(time.time() - self.session_start)
@@ -250,4 +310,9 @@ class RiskManager:
             self.set_camera_censor(True)
             if self.cam_censored:
                 actions.append(f'OBS_BLURRED_{self.cam_source}')
+        elif action and action.startswith('BLUR_SOURCE:'):
+            src = action.split(':', 1)[1]
+            self.set_source_censor(src, True)
+            if self.is_source_censored(src):
+                actions.append(f'OBS_BLURRED_{src}')
         return '+'.join(actions) if actions else 'UI_WARNING_ONLY'
